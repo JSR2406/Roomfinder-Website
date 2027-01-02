@@ -1,0 +1,38 @@
+name: Local synthetic RoomFinder review
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm ci
+      - run: npm audit
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+
+      - run: python -m pip install playwright==1.62.0
+      - name: Install isolated Chromium test runtime
+        run: |
+          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/ui-browser" @sparticuz/chromium@158.0.1
+          cd "$RUNNER_TEMP/ui-browser"
+          chromium_path="$(node --input-type=module -e 'import chromium from "@sparticuz/chromium"; console.log(await chromium.executablePath())')"
+          test -x "$chromium_path"
+          echo "CHROMIUM_EXECUTABLE=$chromium_path" >> "$GITHUB_ENV"
+      - name: Browser review
+        run: |
+          npm exec -- vite preview --host 127.0.0.1 --port 43131 > /tmp/roomfinder-ui.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:43131/ >/dev/null 2>&1 && break; sleep 1; done
+          python tests/browser_smoke.py
